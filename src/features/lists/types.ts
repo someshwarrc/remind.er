@@ -26,3 +26,6 @@ export type ItemInput = { title: string; raw: Record<string, string> };
 export type FieldError = { column: string; message: string };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
+
+/** Items per page on the Lists page. */
+export const PAGE_SIZE = 50;

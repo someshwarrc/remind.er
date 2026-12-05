@@ -1,11 +1,11 @@
 import { type Db, isUuid } from '@/lib/db';
-import type { ColumnDef, ColumnType, FieldError, Item, ItemInput, ItemValues, ListDef, Result } from './types';
+import { PAGE_SIZE, type ColumnDef, type ColumnType, type FieldError, type Item, type ItemInput, type ItemValues, type ListDef, type Result } from './types';
 import { validateColumnName, validateItem, validateListName, validateOptions } from './validate';
 
 export type ListSummary = { id: string; name: string; titleLabel: string; itemCount: number };
 export type PickerList = { id: string; name: string; items: { id: string; title: string }[] };
 
-export const PAGE_SIZE = 50;
+export { PAGE_SIZE };
 const COLUMN_TYPES: readonly ColumnType[] = ['text', 'number', 'date', 'yesno', 'choice'];
 const EMPTY_LIST: ListDef = { id: '', name: '', titleLabel: '', columns: [] };
 
