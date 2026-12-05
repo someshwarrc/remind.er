@@ -224,6 +224,24 @@ export async function listItems(
   return { items: rows.map(({ cells, ...rest }) => ({ ...rest, values: cells })), total };
 }
 
+export async function visibleTitlesLower(db: Db, listId: string): Promise<Set<string>> {
+  if (!isUuid(listId)) return new Set();
+  const rows = await db.query<{ t: string }>(
+    'select lower(title) as t from items where list_id = $1 and hidden_at is null',
+    [listId],
+  );
+  return new Set(rows.map((r) => r.t));
+}
+
+/** One statement, so a CSV upload lands completely or not at all. Rows must already be validated. */
+export async function insertItems(db: Db, listId: string, rows: { title: string; values: ItemValues }[]): Promise<void> {
+  if (rows.length === 0) return;
+  await db.query(
+    'insert into items (list_id, title, cells) select $1, t, c::jsonb from unnest($2::text[], $3::text[]) as u(t, c)',
+    [listId, rows.map((r) => r.title), rows.map((r) => JSON.stringify(r.values))],
+  );
+}
+
 export async function listPickerOptions(db: Db): Promise<PickerList[]> {
   const lists = await db.query<{ id: string; name: string }>(
     'select id, name from lists where hidden_at is null order by created_at',

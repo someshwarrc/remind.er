@@ -10,6 +10,7 @@ import {
   getList,
   hideItem,
   hideList,
+  insertItems,
   listItems,
   listLists,
   listPickerOptions,
@@ -17,6 +18,7 @@ import {
   setColumnOptions,
   setColumnRequired,
   updateItem,
+  visibleTitlesLower,
 } from './repo';
 
 let db: Db;
@@ -118,6 +120,35 @@ test('listItems search and pages', async () => {
   expect((await listItems(db, s.contacts.id, { page: 2 })).items).toHaveLength(7);
   expect((await listItems(db, s.contacts.id, { search: 'ALEX' })).items.map((i) => i.title)).toEqual(['Alex Chen']);
   expect((await listItems(db, s.contacts.id, { search: '%' })).total).toBe(0);
+});
+
+test('visibleTitlesLower', async () => {
+  await hideItem(db, s.jordanId);
+  expect(await visibleTitlesLower(db, s.contacts.id)).toEqual(new Set(['alex chen']));
+});
+
+test('insertItems adds all rows in one statement', async () => {
+  await insertItems(db, s.contacts.id, [
+    { title: 'Priya Nair', values: { [s.tierId]: 'Silver' } },
+    { title: 'Sam Lee', values: {} },
+    { title: 'Kim Ito', values: { [s.phoneId]: '+44 20 7946 0000' } },
+  ]);
+  const { items, total } = await listItems(db, s.contacts.id, {});
+  expect(total).toBe(5);
+  expect(items.find((i) => i.title === 'Priya Nair')?.values).toEqual({ [s.tierId]: 'Silver' });
+  await insertItems(db, s.contacts.id, []);
+  expect((await listItems(db, s.contacts.id, {})).total).toBe(5);
+});
+
+test('insertItems is atomic', async () => {
+  await expect(
+    insertItems(db, s.contacts.id, [
+      { title: 'New One', values: {} },
+      { title: 'Alex Chen', values: {} },
+    ]),
+  ).rejects.toMatchObject({ code: '23505' });
+  const { items } = await listItems(db, s.contacts.id, { search: 'New One' });
+  expect(items).toEqual([]);
 });
 
 test('garbage ids are not found', async () => {
