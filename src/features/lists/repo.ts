@@ -17,21 +17,25 @@ const relabel = (errors: FieldError[], column: string): Result<never> => ({
 });
 const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === '23505';
 
+// Every exported function takes the signed-in user's id and touches only that user's lists (and through them, their
+// columns and items). Someone else's id behaves exactly like an id that does not exist.
+
 // ---- Lists ----------------------------------------------------------------
 
-export async function listLists(db: Db): Promise<ListSummary[]> {
+export async function listLists(db: Db, userId: string): Promise<ListSummary[]> {
   return db.query<ListSummary>(
     `select l.id, l.name, l.title_label as "titleLabel",
             (select count(*)::int from items i where i.list_id = l.id and i.hidden_at is null) as "itemCount"
-       from lists l where l.hidden_at is null order by l.created_at`,
+       from lists l where l.owner_id = $1 and l.hidden_at is null order by l.created_at`,
+    [userId],
   );
 }
 
-export async function getList(db: Db, listId: string): Promise<ListDef | null> {
+export async function getList(db: Db, userId: string, listId: string): Promise<ListDef | null> {
   if (!isUuid(listId)) return null;
   const [list] = await db.query<{ id: string; name: string; titleLabel: string }>(
-    'select id, name, title_label as "titleLabel" from lists where id = $1 and hidden_at is null',
-    [listId],
+    'select id, name, title_label as "titleLabel" from lists where id = $1 and owner_id = $2 and hidden_at is null',
+    [listId, userId],
   );
   if (!list) return null;
   const columns = await db.query<ColumnDef>(
@@ -41,56 +45,68 @@ export async function getList(db: Db, listId: string): Promise<ListDef | null> {
   return { ...list, columns };
 }
 
-export async function createList(db: Db, input: { name: string; titleLabel: string }): Promise<Result<{ id: string }>> {
+export async function createList(
+  db: Db,
+  userId: string,
+  input: { name: string; titleLabel: string },
+): Promise<Result<{ id: string }>> {
   const name = validateListName(input.name);
   if (!name.ok) return name;
   const label = validateColumnName(input.titleLabel, EMPTY_LIST);
   if (!label.ok) return relabel(label.errors, 'Title column');
-  const [row] = await db.query<{ id: string }>('insert into lists (name, title_label) values ($1, $2) returning id', [
-    name.value,
-    label.value,
-  ]);
+  const [row] = await db.query<{ id: string }>(
+    'insert into lists (owner_id, name, title_label) values ($1, $2, $3) returning id',
+    [userId, name.value, label.value],
+  );
   return ok({ id: row.id });
 }
 
-export async function renameList(db: Db, listId: string, name: string): Promise<Result<void>> {
+export async function renameList(db: Db, userId: string, listId: string, name: string): Promise<Result<void>> {
   const checked = validateListName(name);
   if (!checked.ok) return checked;
-  if (!(await getList(db, listId))) return fail('List', 'not found');
-  await db.query('update lists set name = $2 where id = $1', [listId, checked.value]);
+  if (!(await getList(db, userId, listId))) return fail('List', 'not found');
+  await db.query('update lists set name = $3 where id = $1 and owner_id = $2', [listId, userId, checked.value]);
   return ok(undefined);
 }
 
-export async function setTitleLabel(db: Db, listId: string, label: string): Promise<Result<void>> {
-  const list = await getList(db, listId);
+export async function setTitleLabel(db: Db, userId: string, listId: string, label: string): Promise<Result<void>> {
+  const list = await getList(db, userId, listId);
   if (!list) return fail('List', 'not found');
   const checked = validateColumnName(label, { ...list, titleLabel: '' });
   if (!checked.ok) return relabel(checked.errors, 'Title column');
-  await db.query('update lists set title_label = $2 where id = $1', [listId, checked.value]);
+  await db.query('update lists set title_label = $3 where id = $1 and owner_id = $2', [listId, userId, checked.value]);
   return ok(undefined);
 }
 
-export async function hideList(db: Db, listId: string): Promise<void> {
+export async function hideList(db: Db, userId: string, listId: string): Promise<void> {
   if (!isUuid(listId)) return;
-  await db.query('update lists set hidden_at = now() where id = $1 and hidden_at is null', [listId]);
+  await db.query('update lists set hidden_at = now() where id = $1 and owner_id = $2 and hidden_at is null', [
+    listId,
+    userId,
+  ]);
 }
 
 // ---- Columns --------------------------------------------------------------
 
-async function columnWithList(db: Db, columnId: string): Promise<{ column: ColumnDef; list: ListDef } | null> {
+async function columnWithList(
+  db: Db,
+  userId: string,
+  columnId: string,
+): Promise<{ column: ColumnDef; list: ListDef } | null> {
   if (!isUuid(columnId)) return null;
   const [row] = await db.query<{ listId: string }>('select list_id as "listId" from list_columns where id = $1', [columnId]);
-  const list = row && (await getList(db, row.listId));
+  const list = row && (await getList(db, userId, row.listId));
   const column = list && list.columns.find((c) => c.id === columnId);
   return column ? { column, list } : null;
 }
 
 export async function addColumn(
   db: Db,
+  userId: string,
   listId: string,
   input: { name: string; type: ColumnType; required: boolean; options: string[] | null },
 ): Promise<Result<{ id: string }>> {
-  const list = await getList(db, listId);
+  const list = await getList(db, userId, listId);
   if (!list) return fail('List', 'not found');
   const name = validateColumnName(input.name, list);
   if (!name.ok) return name;
@@ -110,8 +126,8 @@ export async function addColumn(
   return ok({ id: row.id });
 }
 
-export async function renameColumn(db: Db, columnId: string, name: string): Promise<Result<void>> {
-  const found = await columnWithList(db, columnId);
+export async function renameColumn(db: Db, userId: string, columnId: string, name: string): Promise<Result<void>> {
+  const found = await columnWithList(db, userId, columnId);
   if (!found) return fail('Column', 'not found');
   const checked = validateColumnName(name, found.list, columnId);
   if (!checked.ok) return checked;
@@ -119,13 +135,17 @@ export async function renameColumn(db: Db, columnId: string, name: string): Prom
   return ok(undefined);
 }
 
-export async function setColumnRequired(db: Db, columnId: string, required: boolean): Promise<void> {
+export async function setColumnRequired(db: Db, userId: string, columnId: string, required: boolean): Promise<void> {
   if (!isUuid(columnId)) return;
-  await db.query('update list_columns set required = $2 where id = $1', [columnId, required === true]);
+  await db.query(
+    `update list_columns c set required = $3 from lists l
+      where c.id = $1 and l.id = c.list_id and l.owner_id = $2 and l.hidden_at is null`,
+    [columnId, userId, required === true],
+  );
 }
 
-export async function setColumnOptions(db: Db, columnId: string, options: string[]): Promise<Result<void>> {
-  const found = await columnWithList(db, columnId);
+export async function setColumnOptions(db: Db, userId: string, columnId: string, options: string[]): Promise<Result<void>> {
+  const found = await columnWithList(db, userId, columnId);
   if (!found) return fail('Column', 'not found');
   if (found.column.type !== 'choice') return fail('Choices', 'only Choice columns have choices');
   const checked = validateOptions(options);
@@ -134,8 +154,8 @@ export async function setColumnOptions(db: Db, columnId: string, options: string
   return ok(undefined);
 }
 
-export async function deleteColumn(db: Db, columnId: string): Promise<void> {
-  const found = await columnWithList(db, columnId);
+export async function deleteColumn(db: Db, userId: string, columnId: string): Promise<void> {
+  const found = await columnWithList(db, userId, columnId);
   if (!found) return;
   await db.transaction([
     { text: 'update items set cells = cells - $1::text where list_id = $2', params: [columnId, found.list.id] },
@@ -144,6 +164,9 @@ export async function deleteColumn(db: Db, columnId: string): Promise<void> {
 }
 
 // ---- Items ----------------------------------------------------------------
+
+/** SQL condition: items.list_id is a list of user $n. */
+const ownedList = (n: number) => `list_id in (select id from lists where owner_id = $${n})`;
 
 const duplicateTitle = (list: ListDef) => fail(list.titleLabel, 'already exists in this list');
 
@@ -156,8 +179,8 @@ async function titleTaken(db: Db, listId: string, title: string, exceptItemId: s
   return rows.length > 0;
 }
 
-export async function addItem(db: Db, listId: string, input: ItemInput): Promise<Result<{ id: string }>> {
-  const list = await getList(db, listId);
+export async function addItem(db: Db, userId: string, listId: string, input: ItemInput): Promise<Result<{ id: string }>> {
+  const list = await getList(db, userId, listId);
   if (!list) return fail('List', 'not found');
   const checked = validateItem(list, input);
   if (!checked.ok) return checked;
@@ -174,13 +197,13 @@ export async function addItem(db: Db, listId: string, input: ItemInput): Promise
   }
 }
 
-export async function updateItem(db: Db, itemId: string, input: ItemInput): Promise<Result<void>> {
+export async function updateItem(db: Db, userId: string, itemId: string, input: ItemInput): Promise<Result<void>> {
   if (!isUuid(itemId)) return fail('Item', 'not found');
   const [row] = await db.query<{ listId: string }>(
     'select list_id as "listId" from items where id = $1 and hidden_at is null',
     [itemId],
   );
-  const list = row && (await getList(db, row.listId));
+  const list = row && (await getList(db, userId, row.listId));
   if (!list) return fail('Item', 'not found');
   const checked = validateItem(list, input);
   if (!checked.ok) return checked;
@@ -198,57 +221,72 @@ export async function updateItem(db: Db, itemId: string, input: ItemInput): Prom
   }
 }
 
-export async function hideItem(db: Db, itemId: string): Promise<void> {
+export async function hideItem(db: Db, userId: string, itemId: string): Promise<void> {
   if (!isUuid(itemId)) return;
-  await db.query('update items set hidden_at = now() where id = $1 and hidden_at is null', [itemId]);
+  await db.query(
+    `update items i set hidden_at = now() from lists l
+      where i.id = $1 and l.id = i.list_id and l.owner_id = $2 and i.hidden_at is null`,
+    [itemId, userId],
+  );
 }
 
 export async function listItems(
   db: Db,
+  userId: string,
   listId: string,
   opts: { search?: string; page?: number },
 ): Promise<{ items: Item[]; total: number }> {
   if (!isUuid(listId)) return { items: [], total: 0 };
   const search = opts.search?.trim() ? opts.search.trim().replace(/[\\%_]/g, '\\$&') : null;
   const page = Math.max(1, Math.floor(opts.page ?? 1) || 1);
-  const where = `list_id = $1 and hidden_at is null and ($2::text is null or title ilike '%' || $2 || '%')`;
+  const where = `list_id = $1 and ${ownedList(2)} and hidden_at is null and ($3::text is null or title ilike '%' || $3 || '%')`;
   const [{ total }] = await db.query<{ total: number }>(`select count(*)::int as total from items where ${where}`, [
     listId,
+    userId,
     search,
   ]);
   const rows = await db.query<{ id: string; listId: string; title: string; cells: ItemValues }>(
     `select id, list_id as "listId", title, cells from items where ${where}
-      order by lower(title), id limit ${PAGE_SIZE} offset $3`,
-    [listId, search, (page - 1) * PAGE_SIZE],
+      order by lower(title), id limit ${PAGE_SIZE} offset $4`,
+    [listId, userId, search, (page - 1) * PAGE_SIZE],
   );
   return { items: rows.map(({ cells, ...rest }) => ({ ...rest, values: cells })), total };
 }
 
-export async function visibleTitlesLower(db: Db, listId: string): Promise<Set<string>> {
+export async function visibleTitlesLower(db: Db, userId: string, listId: string): Promise<Set<string>> {
   if (!isUuid(listId)) return new Set();
   const rows = await db.query<{ t: string }>(
-    'select lower(title) as t from items where list_id = $1 and hidden_at is null',
-    [listId],
+    `select lower(title) as t from items where list_id = $1 and ${ownedList(2)} and hidden_at is null`,
+    [listId, userId],
   );
   return new Set(rows.map((r) => r.t));
 }
 
 /** One statement, so a CSV upload lands completely or not at all. Rows must already be validated. */
-export async function insertItems(db: Db, listId: string, rows: { title: string; values: ItemValues }[]): Promise<void> {
+export async function insertItems(
+  db: Db,
+  userId: string,
+  listId: string,
+  rows: { title: string; values: ItemValues }[],
+): Promise<void> {
   if (rows.length === 0) return;
   await db.query(
-    'insert into items (list_id, title, cells) select $1, t, c::jsonb from unnest($2::text[], $3::text[]) as u(t, c)',
-    [listId, rows.map((r) => r.title), rows.map((r) => JSON.stringify(r.values))],
+    `insert into items (list_id, title, cells)
+     select $1, t, c::jsonb from unnest($3::text[], $4::text[]) as u(t, c)
+      where exists (select 1 from lists where id = $1 and owner_id = $2)`,
+    [listId, userId, rows.map((r) => r.title), rows.map((r) => JSON.stringify(r.values))],
   );
 }
 
-export async function listPickerOptions(db: Db): Promise<PickerList[]> {
+export async function listPickerOptions(db: Db, userId: string): Promise<PickerList[]> {
   const lists = await db.query<{ id: string; name: string }>(
-    'select id, name from lists where hidden_at is null order by created_at',
+    'select id, name from lists where owner_id = $1 and hidden_at is null order by created_at',
+    [userId],
   );
   const items = await db.query<{ id: string; listId: string; title: string }>(
     `select i.id, i.list_id as "listId", i.title from items i join lists l on l.id = i.list_id
-      where i.hidden_at is null and l.hidden_at is null order by lower(i.title), i.id`,
+      where l.owner_id = $1 and i.hidden_at is null and l.hidden_at is null order by lower(i.title), i.id`,
+    [userId],
   );
   return lists.map((l) => ({
     ...l,

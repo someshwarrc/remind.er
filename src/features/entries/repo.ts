@@ -23,8 +23,12 @@ export type Entry = {
 
 export type ReminderSnapshot = { nextDueOn: string | null; remindCount: number };
 
+// Every exported function takes the signed-in user's id and touches only that user's entries, built only from that
+// user's items. Someone else's entry id behaves exactly like one that does not exist.
+
 export async function createEntry(
   db: Db,
+  userId: string,
   input: { onDate: string; note: string; itemIds: string[] },
 ): Promise<Result<{ id: string }>> {
   const errors: FieldError[] = [];
@@ -41,8 +45,8 @@ export async function createEntry(
     if (ids.every(isUuid)) {
       picked = await db.query<{ id: string; listId: string }>(
         `select i.id, i.list_id as "listId" from items i join lists l on l.id = i.list_id
-          where i.id = any($1::uuid[]) and i.hidden_at is null and l.hidden_at is null`,
-        [ids],
+          where i.id = any($1::uuid[]) and l.owner_id = $2 and i.hidden_at is null and l.hidden_at is null`,
+        [ids, userId],
       );
     }
     if (picked.length !== ids.length) {
@@ -56,8 +60,8 @@ export async function createEntry(
   const id = crypto.randomUUID();
   await db.transaction([
     {
-      text: 'insert into entries (id, on_date, note, next_due_on) values ($1, $2, $3, $4)',
-      params: [id, input.onDate, note || null, firstDueOn(input.onDate)],
+      text: 'insert into entries (id, owner_id, on_date, note, next_due_on) values ($1, $2, $3, $4, $5)',
+      params: [id, userId, input.onDate, note || null, firstDueOn(input.onDate)],
     },
     ...picked.map((p) => ({
       text: 'insert into entry_items (entry_id, list_id, item_id) values ($1, $2, $3)',
@@ -67,45 +71,48 @@ export async function createEntry(
   return { ok: true, value: { id } };
 }
 
-export async function removeEntry(db: Db, entryId: string): Promise<void> {
+export async function removeEntry(db: Db, userId: string, entryId: string): Promise<void> {
   if (!isUuid(entryId)) return;
-  await db.query('delete from entries where id = $1', [entryId]);
+  await db.query('delete from entries where id = $1 and owner_id = $2', [entryId, userId]);
 }
 
-async function snapshot(db: Db, entryId: string): Promise<ReminderSnapshot> {
+async function snapshot(db: Db, userId: string, entryId: string): Promise<ReminderSnapshot> {
   const [row] = isUuid(entryId)
     ? await db.query<ReminderSnapshot>(
-        'select next_due_on::text as "nextDueOn", remind_count as "remindCount" from entries where id = $1',
-        [entryId],
+        `select next_due_on::text as "nextDueOn", remind_count as "remindCount" from entries
+          where id = $1 and owner_id = $2`,
+        [entryId, userId],
       )
     : [];
   if (!row) throw new Error('Entry not found');
   return row;
 }
 
-export async function markReminded(db: Db, entryId: string, today: string): Promise<ReminderSnapshot> {
-  const before = await snapshot(db, entryId);
-  await db.query('update entries set next_due_on = $2, remind_count = remind_count + 1 where id = $1', [
+export async function markReminded(db: Db, userId: string, entryId: string, today: string): Promise<ReminderSnapshot> {
+  const before = await snapshot(db, userId, entryId);
+  await db.query('update entries set next_due_on = $3, remind_count = remind_count + 1 where id = $1 and owner_id = $2', [
     entryId,
+    userId,
     remindedDueOn(today),
   ]);
   return before;
 }
 
-export async function stopReminders(db: Db, entryId: string): Promise<ReminderSnapshot> {
-  const before = await snapshot(db, entryId);
-  await db.query('update entries set next_due_on = null where id = $1', [entryId]);
+export async function stopReminders(db: Db, userId: string, entryId: string): Promise<ReminderSnapshot> {
+  const before = await snapshot(db, userId, entryId);
+  await db.query('update entries set next_due_on = null where id = $1 and owner_id = $2', [entryId, userId]);
   return before;
 }
 
-export async function restoreReminders(db: Db, entryId: string, snap: ReminderSnapshot): Promise<void> {
+export async function restoreReminders(db: Db, userId: string, entryId: string, snap: ReminderSnapshot): Promise<void> {
   const validDue = snap?.nextDueOn === null || (typeof snap?.nextDueOn === 'string' && isValidIsoDate(snap.nextDueOn));
   if (!validDue || !Number.isInteger(snap.remindCount) || snap.remindCount < 0) {
     throw new Error('Invalid reminder snapshot');
   }
-  await snapshot(db, entryId);
-  await db.query('update entries set next_due_on = $2, remind_count = $3 where id = $1', [
+  await snapshot(db, userId, entryId);
+  await db.query('update entries set next_due_on = $3, remind_count = $4 where id = $1 and owner_id = $2', [
     entryId,
+    userId,
     snap.nextDueOn,
     snap.remindCount,
   ]);
@@ -113,24 +120,31 @@ export async function restoreReminders(db: Db, entryId: string, snap: ReminderSn
 
 const ENTRY_COLUMNS = `id, on_date::text as "onDate", note, next_due_on::text as "nextDueOn", remind_count as "remindCount"`;
 
-export async function listDue(db: Db, today: string): Promise<Entry[]> {
+export async function listDue(db: Db, userId: string, today: string): Promise<Entry[]> {
   if (!isValidIsoDate(today)) return [];
   return loadEntries(
     db,
     `select ${ENTRY_COLUMNS} from entries
-      where next_due_on is not null and next_due_on <= $1 order by next_due_on, on_date, created_at`,
-    [today],
+      where owner_id = $1 and next_due_on is not null and next_due_on <= $2 order by next_due_on, on_date, created_at`,
+    [userId, today],
   );
 }
 
-export async function listEntriesOn(db: Db, date: string): Promise<Entry[]> {
+export async function listEntriesOn(db: Db, userId: string, date: string): Promise<Entry[]> {
   if (!isValidIsoDate(date)) return [];
-  return loadEntries(db, `select ${ENTRY_COLUMNS} from entries where on_date = $1 order by created_at`, [date]);
+  return loadEntries(
+    db,
+    `select ${ENTRY_COLUMNS} from entries where owner_id = $1 and on_date = $2 order by created_at`,
+    [userId, date],
+  );
 }
 
 /** Every distinct date that has an entry, for the calendar dots. Small at personal scale. */
-export async function entryDates(db: Db): Promise<string[]> {
-  const rows = await db.query<{ d: string }>('select distinct on_date::text as d from entries order by 1');
+export async function entryDates(db: Db, userId: string): Promise<string[]> {
+  const rows = await db.query<{ d: string }>(
+    'select distinct on_date::text as d from entries where owner_id = $1 order by 1',
+    [userId],
+  );
   return rows.map((r) => r.d);
 }
 

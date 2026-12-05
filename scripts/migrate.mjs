@@ -1,16 +1,18 @@
 // Applies db/migrations/*.sql in name order, each once, each in its own transaction.
-// Usage: npm run db:migrate   (reads DATABASE_URL from .env.local)
+// Usage: npm run db:migrate   (reads .env.local; uses the direct DATABASE_URL_UNPOOLED, as Neon advises for migrations)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Pool } from '@neondatabase/serverless';
+import pg from 'pg';
 
-if (!process.env.DATABASE_URL) {
-  console.error('DATABASE_URL is not set');
+const connectionString = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+if (!connectionString) {
+  console.error('DATABASE_URL_UNPOOLED (or DATABASE_URL) is not set');
   process.exit(1);
 }
 
 const dir = join(process.cwd(), 'db', 'migrations');
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+// Same TLS pin as src/lib/db.ts: keep certificate verification when pg 9 weakens sslmode=require.
+const pool = new pg.Pool({ connectionString: connectionString.replace('sslmode=require', 'sslmode=verify-full') });
 const client = await pool.connect();
 
 try {

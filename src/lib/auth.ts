@@ -1,31 +1,38 @@
-import NextAuth, { type Session } from 'next-auth';
-import Google from 'next-auth/providers/google';
+import { createNeonAuth } from '@neon/auth/next/server';
+import { io } from 'next/cache';
 import { redirect } from 'next/navigation';
+import { isAdminRole, SIGN_IN_PATH } from './authPaths';
 
-/** Only the owner's verified Google address gets in. A missing ALLOWED_EMAIL lets nobody in. */
-export function isAllowedEmail(
-  email: string | null | undefined,
-  verified: boolean | null | undefined,
-  allowed: string | undefined,
-): boolean {
-  const e = email?.trim().toLowerCase();
-  const a = allowed?.trim().toLowerCase();
-  return verified === true && !!e && !!a && e === a;
-}
+export { SIGN_IN_PATH };
 
-// Auth.js reads AUTH_SECRET, AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET from the environment. JWT sessions, no user tables.
-export const { handlers, auth, signIn, signOut } = NextAuth({
-  providers: [Google],
-  callbacks: {
-    signIn: ({ profile }) => isAllowedEmail(profile?.email, profile?.email_verified, process.env.ALLOWED_EMAIL),
-  },
+// Neon Auth (Managed Better Auth) holds users and sessions in the neon_auth schema. Sign-in is an emailed code.
+// Sign-ups are off on the branch, so only people an admin adds (Settings page, or `neon neon-auth user create`) can
+// get a code.
+export const auth = createNeonAuth({
+  baseUrl: process.env.NEON_AUTH_BASE_URL!,
+  cookies: { secret: process.env.NEON_AUTH_COOKIE_SECRET! },
 });
 
-/** First statement of every page, route handler and server action. */
-export async function requireOwner(): Promise<Session> {
-  const session = await auth();
-  if (!session || !isAllowedEmail(session.user?.email, true, process.env.ALLOWED_EMAIL)) {
-    redirect('/api/auth/signin');
-  }
-  return session;
+/** The signed-in, verified user, or a redirect to sign-in. */
+export async function signedInUser(): Promise<{ id: string; isAdmin: boolean }> {
+  // Keeps the session read out of Next's prerender (Cache Components flags request-time work there); during a real
+  // request it resolves at once.
+  await io();
+  const { data: session } = await auth.getSession();
+  const user = session?.user;
+  if (!user?.id || user.emailVerified !== true) redirect(SIGN_IN_PATH);
+  return { id: user.id, isAdmin: isAdminRole((user as { role?: unknown }).role) };
+}
+
+/** First statement of every page, route handler and server action. Returns the user id that scopes every query. */
+export async function requireUser(): Promise<string> {
+  return (await signedInUser()).id;
+}
+
+/** requireUser for the people settings: anyone without Neon Auth's admin role goes home. Neon Auth checks the role
+ * again on every admin call. */
+export async function requireAdmin(): Promise<string> {
+  const user = await signedInUser();
+  if (!user.isAdmin) redirect('/');
+  return user.id;
 }

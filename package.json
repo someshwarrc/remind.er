@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "db:migrate": "node --env-file=.env.local scripts/migrate.mjs"
+    "db:migrate": "node --env-file=.env.local scripts/migrate.mjs",
+    "test:neon": "node --env-file=.env.local node_modules/vitest/vitest.mjs run --mode neon --testTimeout=30000 src/test/neon.smoke.test.ts"
   },
   "dependencies": {
     "@emotion/cache": "^11.14.0",
@@ -18,11 +19,13 @@
     "@mui/material": "^9.6.0",
     "@mui/material-nextjs": "^9.6.0",
     "@mui/x-date-pickers": "^9.19.0",
-    "@neondatabase/serverless": "^1.2.2",
+    "@neon/auth": "^0.8.2",
+    "@neon/config": "^1.14.17",
+    "@vercel/functions": "^3.12.1",
     "dayjs": "^1.11.23",
     "next": "16.5.0",
-    "next-auth": "^5.0.0-beta.32",
     "papaparse": "^5.7.1",
+    "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -32,6 +35,7 @@
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.19.4",
     "@types/papaparse": "^5.5.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",

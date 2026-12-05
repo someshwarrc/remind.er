@@ -2,39 +2,44 @@
 
 A personal follow-up tracker. Keep your own lists (contacts, products, anything) with custom columns, log dated
 entries that combine list items, and get a home screen that brings each entry back 30 days later so you remember to
-follow up.
+follow up. Invite-only: each person you add gets their own private lists and entries.
 
 - Design: [docs/superpowers/specs/2026-12-05-remind-er-design.md](docs/superpowers/specs/2026-12-05-remind-er-design.md)
 - Build plan: [docs/superpowers/plans/2026-12-05-remind-er.md](docs/superpowers/plans/2026-12-05-remind-er.md)
 
-Stack: Next.js (App Router) on Vercel, Neon Postgres, Auth.js with Google sign-in locked to one address, MUI.
+Stack: Next.js (App Router) on Vercel, Neon Postgres, Neon Auth (emailed sign-in code, invite only), MUI.
 
 ## Requirements
 
 - Node.js 22 or newer
 - A free [Neon](https://neon.tech) project
-- A Google Cloud OAuth client
 - A free [Vercel](https://vercel.com) account (for hosting)
 
 ## Environment variables
 
-Copy `.env.example` to `.env.local` and fill in:
+Copy `.env.example` to `.env.local` and fill in (`neon init` / `neon env pull` write the Neon ones for you):
 
 | Name | What it is |
 |---|---|
-| `DATABASE_URL` | Neon pooled connection string (use a `dev` branch locally, `main` in production) |
-| `AUTH_SECRET` | Random secret for session cookies: `npx auth secret` |
-| `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | From your Google OAuth client |
-| `ALLOWED_EMAIL` | The one Google address allowed to sign in. If empty, nobody can sign in. |
+| `DATABASE_URL` | Neon pooled connection string (`-pooler` host). The app connects with node-postgres (`pg`), per Neon's advice for Vercel |
+| `DATABASE_URL_UNPOOLED` | Neon direct connection string. `npm run db:migrate` uses it, as Neon advises for migrations |
+| `NEON_BRANCH`, `NEON_BRANCH_ID`, `NEON_FUNCTION_HOST_SUFFIX` | Written by the Neon CLI; the app doesn't read them |
+| `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL` | The branch's Neon Auth address. Written by `neon deploy` / `neon env pull` |
+| `NEON_AUTH_COOKIE_SECRET` | Random secret (32+ characters) that signs the session cookie. Make your own; use a different one in production |
 | `APP_TIMEZONE` | Your IANA time zone, e.g. `America/New_York`. Decides what "today" is. |
 
 ## One-time setup
 
-1. **Neon:** create a project, then a `dev` branch. Copy the pooled connection strings for `main` and `dev`.
-2. **Google Cloud console:**
-   - OAuth consent screen: External, Testing, add your own address as a test user.
-   - Credentials → OAuth client ID → Web application. Authorized redirect URI:
-     `http://localhost:3000/api/auth/callback/google` (add the production one after deploying).
+1. **Neon:** install the CLI and sign in (`npm i -g neon`, `neon login`), then link this folder to your project.
+   This writes `neon.ts`, a git-ignored `.neon`, and the Neon variables into `.env.local`:
+
+   ```powershell
+   neon init -y --no-agent-setup --org-id <org-id> --project-id <project-id> --branch production --services postgres
+   ```
+
+   For a separate dev database later: `neon checkout dev --create` (switches `.env.local` to the new branch).
+2. **Neon Auth:** `neon.ts` declares `auth: true`; `neon deploy` turns it on for the linked branch and pulls its
+   address into `.env.local`. Add `NEON_AUTH_COOKIE_SECRET` yourself.
 3. Fill in `.env.local`, then create the tables:
 
    ```powershell
@@ -42,7 +47,8 @@ Copy `.env.example` to `.env.local` and fill in:
    npm run db:migrate
    ```
 
-   Prints `applied 001_init.sql`; a second run prints `up to date`.
+   Prints `applied 001_init.sql` and `applied 002_owners.sql`; a second run prints `up to date`. Neon Auth must be on
+   first: every list and entry belongs to a Neon Auth user.
 
 ## Run locally
 
@@ -50,7 +56,28 @@ Copy `.env.example` to `.env.local` and fill in:
 npm run dev
 ```
 
-Open http://localhost:3000 and sign in with the allowed Google account.
+Open http://localhost:3000, enter your address, and type the code Neon emails you (from `auth@mail.myneon.app`;
+check spam). The first sign-in creates your account. Then turn sign-ups off, so only people you add can get a code:
+
+```powershell
+neon neon-auth config email-password update --disable-sign-up
+```
+
+## Adding and removing people
+
+Each person sees only their own lists and entries. Admins get a **Settings** page (top bar) listing everyone who can
+sign in, with **Add person** (they then sign in with their address and an emailed code) and **Remove** (deletes their
+account and all of their lists and entries; it cannot be undone). An admin cannot remove themselves there.
+
+Make your own account an admin once, after your first sign-in. Find your user id in the Neon Console (Auth, Users),
+then:
+
+```powershell
+neon neon-auth user set-role <user-id> --roles admin
+```
+
+Sign out and back in (or wait up to 5 minutes) for the Settings link to appear. The CLI does the same jobs:
+`neon neon-auth user create --email friend@example.com` and `neon neon-auth user delete <user-id>`.
 
 ## Tests
 
@@ -60,13 +87,18 @@ npm test
 
 Tests run against an in-memory Postgres (PGlite) with the real migrations, so they need no database account.
 
+```powershell
+npm run test:neon
+```
+
+Smoke test of the real driver against the Neon branch in `.env.local`: bulk insert, an entry transaction, and a
+rollback. It creates its own rows and deletes them afterwards.
+
 ## Deploy to Vercel
 
-1. Create the production tables on the Neon `main` branch:
-
-   ```powershell
-   $env:DATABASE_URL='<main connection string>'; node scripts/migrate.mjs; Remove-Item Env:DATABASE_URL
-   ```
+1. Create the production tables: `npm run db:migrate` while `.env.local` points at the Neon `production` branch
+   (`neon checkout production` switches it back). In Vercel's project settings, put Functions in the region next to your
+   Neon project (for example `sin1` for `aws-ap-southeast-1`).
 
 2. Link and deploy (no GitHub needed):
 
@@ -74,14 +106,21 @@ Tests run against an in-memory Postgres (PGlite) with the real migrations, so th
    npx vercel
    ```
 
-   In the Vercel project settings, add the six environment variables for Production (`DATABASE_URL` = Neon `main`),
+   In the Vercel project settings, add for Production: `DATABASE_URL`, `NEON_AUTH_BASE_URL`, a new
+   `NEON_AUTH_COOKIE_SECRET` and `APP_TIMEZONE` (Neon values from the `production` branch),
    then deploy to production:
 
    ```powershell
    npx vercel --prod
    ```
 
-3. Add `https://<your-app>.vercel.app/api/auth/callback/google` to the Google OAuth client's redirect URIs.
+3. Let Neon Auth accept sign-ins from the live site, then follow Neon's
+   [production checklist](https://neon.com/docs/auth/production-checklist) (own email sender for reliable delivery,
+   turn off localhost access):
+
+   ```powershell
+   neon neon-auth domain add https://<your-app>.vercel.app
+   ```
 
 The free Neon compute sleeps after 5 minutes idle and wakes on the next visit, so the first load after a break can take
 about a second.

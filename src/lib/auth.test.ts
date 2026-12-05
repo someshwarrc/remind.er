@@ -1,23 +1,63 @@
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
-vi.mock('next-auth', () => ({ default: () => ({ handlers: {}, auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }) }));
-vi.mock('next-auth/providers/google', () => ({ default: {} }));
-vi.mock('next/navigation', () => ({ redirect: vi.fn() }));
+const getSession = vi.fn();
+vi.mock('@neon/auth/next/server', () => ({ createNeonAuth: () => ({ getSession }) }));
+vi.mock('next/cache', () => ({ io: async () => {} }));
+// Like Next's redirect(): it throws, so nothing after it runs.
+vi.mock('next/navigation', () => ({
+  redirect: (to: string) => {
+    throw new Error(`redirect:${to}`);
+  },
+}));
 
-const { isAllowedEmail } = await import('./auth');
+const { requireAdmin, requireUser, signedInUser } = await import('./auth');
 
-test('isAllowedEmail matches the owner only, verified, ignoring case and spaces', () => {
-  expect(isAllowedEmail('Owner@Gmail.com ', true, 'owner@gmail.com')).toBe(true);
-  expect(isAllowedEmail('owner@gmail.com', true, ' OWNER@gmail.com')).toBe(true);
-  expect(isAllowedEmail('owner@gmail.com', false, 'owner@gmail.com')).toBe(false);
-  expect(isAllowedEmail('owner@gmail.com', undefined, 'owner@gmail.com')).toBe(false);
-  expect(isAllowedEmail('other@gmail.com', true, 'owner@gmail.com')).toBe(false);
-  expect(isAllowedEmail(undefined, true, 'owner@gmail.com')).toBe(false);
-  expect(isAllowedEmail(null, true, 'owner@gmail.com')).toBe(false);
+const session = (id: string, emailVerified: boolean, role: string | null = 'user') => ({
+  data: { user: { id, email: 'someone@example.com', emailVerified, role }, session: { id: 's1' } },
+  error: null,
 });
 
-test('isAllowedEmail fails closed without an allowed address', () => {
-  expect(isAllowedEmail('owner@gmail.com', true, undefined)).toBe(false);
-  expect(isAllowedEmail('', true, '')).toBe(false);
-  expect(isAllowedEmail(' ', true, ' ')).toBe(false);
+beforeEach(() => getSession.mockReset());
+
+test('requireUser returns the signed-in user id', async () => {
+  getSession.mockResolvedValue(session('u1', true));
+  await expect(requireUser()).resolves.toBe('u1');
+});
+
+test('requireUser sends everyone else to the sign-in page', async () => {
+  getSession.mockResolvedValue({ data: null, error: null });
+  await expect(requireUser()).rejects.toThrow('redirect:/auth/sign-in');
+
+  getSession.mockResolvedValue(session('u1', false));
+  await expect(requireUser()).rejects.toThrow('redirect:/auth/sign-in');
+
+  getSession.mockResolvedValue(session('', true));
+  await expect(requireUser()).rejects.toThrow('redirect:/auth/sign-in');
+
+  getSession.mockResolvedValue({ data: null, error: new Error('NETWORK_TIMEOUT') });
+  await expect(requireUser()).rejects.toThrow('redirect:/auth/sign-in');
+});
+
+test('signedInUser says whether Neon Auth gave the user the admin role', async () => {
+  getSession.mockResolvedValue(session('u1', true, 'admin'));
+  await expect(signedInUser()).resolves.toEqual({ id: 'u1', isAdmin: true });
+  getSession.mockResolvedValue(session('u1', true, 'user, admin'));
+  await expect(signedInUser()).resolves.toEqual({ id: 'u1', isAdmin: true });
+  getSession.mockResolvedValue(session('u1', true, 'user'));
+  await expect(signedInUser()).resolves.toEqual({ id: 'u1', isAdmin: false });
+  getSession.mockResolvedValue(session('u1', true, 'administrator'));
+  await expect(signedInUser()).resolves.toEqual({ id: 'u1', isAdmin: false });
+  getSession.mockResolvedValue(session('u1', true, null));
+  await expect(signedInUser()).resolves.toEqual({ id: 'u1', isAdmin: false });
+});
+
+test('requireAdmin returns the admin id and sends other users home', async () => {
+  getSession.mockResolvedValue(session('a1', true, 'admin'));
+  await expect(requireAdmin()).resolves.toBe('a1');
+
+  getSession.mockResolvedValue(session('u1', true, 'user'));
+  await expect(requireAdmin()).rejects.toThrow('redirect:/');
+
+  getSession.mockResolvedValue({ data: null, error: null });
+  await expect(requireAdmin()).rejects.toThrow('redirect:/auth/sign-in');
 });

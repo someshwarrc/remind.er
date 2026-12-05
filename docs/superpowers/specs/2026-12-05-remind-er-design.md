@@ -24,7 +24,8 @@ Why: entries go stale silently. The dashboard's only job is to put "did I follow
 - Notifying the owner outside the app (email digest, push). Dashboard only. A daily email digest is the cheapest later add-on.
 - Native mobile app.
 - Times of day on entries. Date only.
-- Multiple users / sharing. One account: the owner's.
+- Sharing between users. Each person's lists and entries are private (see Users, 2026-12-06).
+- Open sign-up. People get in only when the owner adds them.
 - Editing an entry after saving (remove and re-add instead).
 - Configurable reminder interval. Fixed 30 days.
 - Column types beyond the five below (no Person, Link, Currency, multi-line). Changing a column's type after creation.
@@ -42,10 +43,9 @@ Why: entries go stale silently. The dashboard's only job is to put "did I follow
 
 ## Constraints
 
-- Single user. Sign-in restricted to one Google account.
+- Invite only. Sign-ups are off; an admin adds people by email on the Settings page (or `neon neon-auth user create`).
 - Web only; must be usable at phone width (no horizontal page scroll) and on desktop.
 - Free tiers only: Vercel Hobby (personal, non-commercial use) + Neon Free (1 GB per project, compute sleeps after 5 min idle and wakes on the next request).
-- The owner must create a Google OAuth client (Google Cloud console) once during setup.
 
 ## Approaches considered
 
@@ -72,7 +72,7 @@ Why: entries go stale silently. The dashboard's only job is to put "did I follow
 - **Delete** stops all future reminders for that entry.
 - Web app, used on phone and desktop; hosted with a login.
 - Layout B: one home screen with the due list and the calendar together.
-- Stack: Next.js + Neon Postgres on Vercel, Google sign-in locked to the owner's email.
+- Stack: Next.js + Neon Postgres on Vercel. Sign-in (changed 2026-12-06): Neon Auth emailed code, invite only, each user's data private.
 
 ## Calls made in the conversation (proposed, owner did not object)
 
@@ -96,7 +96,7 @@ Why: entries go stale silently. The dashboard's only job is to put "did I follow
 - **No editing** a saved entry in v1; remove and re-add.
 - **Hidden lists/items cannot be un-hidden** in v1. Add a "show hidden" toggle if it's ever missed.
 - **Owner's timezone in a setting** (`APP_TIMEZONE`) so "today" and "30 days" match the owner's calendar, not the server's.
-- **Sign-in with Google** locked to one email; no passwords stored.
+- **Sign-in with an emailed code** (Neon Auth); no passwords stored. Replaced Google sign-in on 2026-12-06.
 - **MUI** for the UI (the owner's choice on past projects); its free calendar, filterable dropdown and data grid fit this app directly.
 - **Titles are unique within a list** (among visible items, ignoring case), on manual add/edit as well as upload. Reason: dropdowns show only the Title, so two "Alex Chen"s would be indistinguishable.
 - **Adding a required column doesn't force a backfill.** Existing items stay as they are; "required" is enforced the next time an item is added, edited or uploaded.
@@ -203,7 +203,7 @@ Constant: `FOLLOW_UP_DAYS = 30`.
 
 An entry is **due** when `next_due_on IS NOT NULL AND next_due_on <= today`.
 
-"Today" is the owner's local date, computed on the server from the `APP_TIMEZONE` env var (single user, so one zone). Not UTC.
+"Today" is the local date in the `APP_TIMEZONE` env var, computed on the server. Not UTC. One zone for every user: invited people are assumed to share the owner's zone; a per-user zone is a later add-on.
 
 ## Data model (Postgres)
 
@@ -256,12 +256,18 @@ index on entries (on_date)
 
 - Lists and items are never hard-deleted (only `hidden_at`), so `entry_items` references always resolve.
 - Deleting a column deletes its `list_columns` row and removes its key from every item's `values` in the same transaction. Entries are unaffected (they reference items, and show Titles).
-- No user id columns: there is one user.
+- `lists.owner_id` and `entries.owner_id` (not null) reference Neon Auth's `neon_auth."user"(id)` with `on delete cascade`; columns and items belong to their list, entry_items to their entry. Removing a user removes all of their data. Every query is scoped by the signed-in user's id; another user's id behaves like an id that does not exist.
 - Column-name uniqueness is checked in the server function (it spans `title_label` and `list_columns.name`).
+
+## Users (changed 2026-12-06)
+
+The owner asked for multiple users: each person's lists and entries private, people added by invite only (no open sign-up). This replaces the single-user design.
+
+Admins (Neon Auth role `admin`; the owner's account) get a Settings page listing everyone who can sign in, with Add person (by email, no password; they sign in with an emailed code) and Remove (deletes the account and, by cascade, all of their data; confirm first; never yourself). It calls Neon Auth's admin API with the admin's own session, so Neon Auth enforces the role as well as `requireAdmin()`. Other people do not see the link and are sent home from the page.
 
 ## Auth
 
-Auth.js with the Google provider. The sign-in callback accepts only the address in `ALLOWED_EMAIL`. JWT sessions (no user tables). Every page and every server route/action, including template download and upload, requires a session; unauthenticated requests go to sign-in.
+Neon Auth (Managed Better Auth) with emailed one-time codes; users and sessions live in the `neon_auth` schema. Sign-ups are off on the branch, so only people the owner adds can get a code. Every page and every server route/action, including template download and upload, starts with `requireUser()`, which returns the signed-in, verified user's id (or redirects to sign-in) and passes it to every repo call.
 
 ## Stack and hosting
 
@@ -269,7 +275,7 @@ Auth.js with the Google provider. The sign-in callback accepts only the address 
 - Neon Postgres (free).
 - UI: MUI. MUI X `DateCalendar` (free) for the month view, MUI `Autocomplete` for type-to-filter dropdowns, `Snackbar` for Undo, and a table for list items (MUI X Data Grid community edition or MUI `Table` + `TablePagination`; builder's choice).
 - A maintained CSV parsing library for uploads.
-- Env vars: `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `ALLOWED_EMAIL`, `APP_TIMEZONE`.
+- Env vars: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET`, `APP_TIMEZONE`.
 
 ## Testing
 

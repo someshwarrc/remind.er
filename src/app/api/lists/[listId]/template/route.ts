@@ -1,11 +1,11 @@
-import { requireOwner } from '@/lib/auth';
+import { requireUser } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { getList } from '@/features/lists/repo';
 import { templateCsv, templateFileName } from '@/features/upload/csv';
 
 export async function GET(_req: Request, ctx: RouteContext<'/api/lists/[listId]/template'>) {
-  await requireOwner();
-  const list = await getList(getDb(), (await ctx.params).listId);
+  const userId = await requireUser();
+  const list = await getList(getDb(), userId, (await ctx.params).listId);
   if (!list) return new Response('Not found', { status: 404 });
   return new Response(templateCsv(list), {
     headers: {
