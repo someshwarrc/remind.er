@@ -96,25 +96,24 @@ rollback. It creates its own rows and deletes them afterwards.
 
 ## Deploy to Vercel
 
+The Vercel project is connected to the GitHub repository: every push to `main` deploys to production. Functions run in
+`sin1` (Singapore, next to the Neon project in `aws-ap-southeast-1`), set in `vercel.json`.
+
+To set it up again from scratch:
+
 1. Create the production tables: `npm run db:migrate` while `.env.local` points at the Neon `production` branch
-   (`neon checkout production` switches it back). In Vercel's project settings, put Functions in the region next to your
-   Neon project (for example `sin1` for `aws-ap-southeast-1`).
-
-2. Link and deploy (no GitHub needed):
+   (`neon checkout production` switches it back).
+2. Create the project and connect the repository (this also adds `VERCEL_OIDC_TOKEN` to `.env.local`):
 
    ```powershell
-   npx vercel
+   vercel link --yes --project remind-er
    ```
 
-   In the Vercel project settings, add for Production: `DATABASE_URL`, `NEON_AUTH_BASE_URL`, a new
-   `NEON_AUTH_COOKIE_SECRET` and `APP_TIMEZONE` (Neon values from the `production` branch),
-   then deploy to production:
-
-   ```powershell
-   npx vercel --prod
-   ```
-
-3. Let Neon Auth accept sign-ins from the live site, then follow Neon's
+3. Add the Production variables: `DATABASE_URL`, `NEON_AUTH_BASE_URL` and `APP_TIMEZONE` (Neon values from the
+   `production` branch) and a new `NEON_AUTH_COOKIE_SECRET`, for example
+   `vercel env add DATABASE_URL production --sensitive`. Preview deployments get no variables, so their builds fail
+   until you add some.
+4. Push to `main`, then let Neon Auth accept sign-ins from the live site and follow Neon's
    [production checklist](https://neon.com/docs/auth/production-checklist) (own email sender for reliable delivery,
    turn off localhost access):
 
