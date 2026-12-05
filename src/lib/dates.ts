@@ -13,6 +13,13 @@ export function todayIn(timeZone: string, now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 
+/** The owner's "today". Throws rather than silently falling back to the server's zone. */
+export function ownerToday(now: Date = new Date()): string {
+  const zone = process.env.APP_TIMEZONE;
+  if (!zone) throw new Error('APP_TIMEZONE is not set');
+  return todayIn(zone, now);
+}
+
 export function addDays(isoDate: string, days: number): string {
   return fromUtcMs(toUtcMs(isoDate) + days * DAY_MS);
 }

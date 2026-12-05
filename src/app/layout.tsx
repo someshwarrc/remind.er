@@ -1,18 +1,25 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
+import { AppRouterCacheProvider } from '@mui/material-nextjs/v16-appRouter';
 import { Suspense } from 'react';
-import './globals.css';
+import Providers from './Providers';
 
 export const metadata: Metadata = {
   title: 'Remind.er',
   description: 'Personal follow-up tracker',
 };
 
+export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
+
 // Every route reads the session and the database per request, so all content streams inside one Suspense boundary.
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
-        <Suspense>{children}</Suspense>
+        <AppRouterCacheProvider>
+          <Providers>
+            <Suspense>{children}</Suspense>
+          </Providers>
+        </AppRouterCacheProvider>
       </body>
     </html>
   );

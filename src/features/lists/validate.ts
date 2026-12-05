@@ -16,7 +16,6 @@ export const LIMITS = {
 type Check<T> = { ok: true; value: T } | { ok: false; message: string };
 
 export function cleanText(raw: string): string {
-  // eslint-disable-next-line no-control-regex
   return raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
 }
 

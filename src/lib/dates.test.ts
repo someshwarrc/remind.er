@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { addDays, daysBetween, isValidIsoDate, monthRange, todayIn } from './dates';
+import { addDays, daysBetween, isValidIsoDate, monthRange, ownerToday, todayIn } from './dates';
 
 test('todayIn uses the zone, not UTC', () => {
   expect(todayIn('America/Los_Angeles', new Date('2026-12-06T05:30:00Z'))).toBe('2026-12-05');
@@ -25,4 +25,17 @@ test('isValidIsoDate', () => {
 test('monthRange', () => {
   expect(monthRange(2026, 2)).toEqual({ first: '2026-02-01', last: '2026-02-28' });
   expect(monthRange(2026, 12)).toEqual({ first: '2026-12-01', last: '2026-12-31' });
+});
+
+test('ownerToday uses APP_TIMEZONE and refuses to guess without it', () => {
+  const saved = process.env.APP_TIMEZONE;
+  try {
+    process.env.APP_TIMEZONE = 'America/Los_Angeles';
+    expect(ownerToday(new Date('2026-12-06T05:30:00Z'))).toBe('2026-12-05');
+    delete process.env.APP_TIMEZONE;
+    expect(() => ownerToday()).toThrow('APP_TIMEZONE');
+  } finally {
+    if (saved === undefined) delete process.env.APP_TIMEZONE;
+    else process.env.APP_TIMEZONE = saved;
+  }
 });
