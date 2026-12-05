@@ -111,3 +111,47 @@ describe('checkUpload', () => {
     expect(r).toEqual({ ok: true, rows: [{ title: 'Jordan Park', values: {} }], skipped: 2 });
   });
 });
+
+describe('review fixes', () => {
+  test('an unclosed quote is fatal instead of merging rows', () => {
+    const r = checkUpload(enc(HEADER + '"Alex,1,,\r\nJordan,2,,\r\nPriya,3,,\r\n'), contacts, none);
+    expect(r.ok).toBe(false);
+    expect('fatal' in r && r.fatal).toMatch(/^Row 2: a quoted value is not closed/);
+  });
+
+  test('rows skipped as duplicates are not validated', () => {
+    const withEmail: ListDef = { ...contacts, columns: [...contacts.columns, { ...col('c-email', 'Email', 'text', 3), required: true }] };
+    const file = 'Name,Phone,Customer since,Tier,Email\r\nAlex Chen,1,,,\r\nNew Person,2,,,n@x\r\n';
+    expect(checkUpload(enc(file), withEmail, new Set(['alex chen']))).toEqual({
+      ok: true,
+      rows: [{ title: 'New Person', values: { 'c-phone': '2', 'c-email': 'n@x' } }],
+      skipped: 1,
+    });
+  });
+
+  test('row numbers match Excel after blank rows', () => {
+    const r = checkUpload(enc(HEADER + 'Alex,=cmd,,\r\n\r\n,,,\r\nJordan,=cmd,,\r\n'), contacts, none);
+    if (r.ok || !('errors' in r)) throw new Error('expected row errors');
+    expect(r.errors.map((e) => e.split(' · ')[0])).toEqual(['Row 2', 'Row 5']);
+  });
+
+  test('empty trailing columns from Excel are ignored', () => {
+    const r = checkUpload(enc('Name,Phone,Customer since,Tier,,\r\nAlex,1,,,,\r\nJordan,,,,\r\n'), contacts, none);
+    expect(r).toEqual({ ok: true, rows: [{ title: 'Alex', values: { 'c-phone': '1' } }, { title: 'Jordan', values: {} }], skipped: 0 });
+  });
+
+  test('a nameless column with data gets a clear message', () => {
+    const r = checkUpload(enc('Name,Phone,Customer since,Tier,\r\nAlex,1,,,oops\r\n'), contacts, none);
+    expect(r).toEqual({ ok: false, fatal: 'Column 5 has no name' });
+  });
+
+  test('blank extra cells beyond the header are ignored', () => {
+    const r = checkUpload(enc(HEADER + 'Alex,1,2026-01-01,Gold,,\r\n'), contacts, none);
+    expect(r.ok).toBe(true);
+  });
+
+  test('titles differing only by inner or non-breaking spaces are duplicates', () => {
+    const r = checkUpload(enc(HEADER + 'Alex\u00A0Chen,,,\r\nJordan  Park,,,\r\nJordan Park,,,\r\n'), contacts, new Set(['alex chen']));
+    expect(r).toEqual({ ok: true, rows: [{ title: 'Jordan Park', values: {} }], skipped: 2 });
+  });
+});

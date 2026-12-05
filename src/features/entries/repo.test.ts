@@ -5,7 +5,7 @@ import { seedBasic } from '@/test/fixtures';
 import { hideItem, hideList } from '@/features/lists/repo';
 import {
   createEntry,
-  entryDatesInMonth,
+  entryDates,
   listDue,
   listEntriesOn,
   markReminded,
@@ -108,12 +108,12 @@ test('listDue order', async () => {
   expect((await listDue(db, '2026-12-05')).map((e) => e.id)).toEqual([older, newer]);
 });
 
-test('entryDatesInMonth', async () => {
+test('entryDates lists every distinct entry date', async () => {
   await entry('2026-11-03');
   await entry('2026-11-03', [s.jordanId]);
   await entry('2026-11-20');
   await entry('2026-12-01');
-  expect(await entryDatesInMonth(db, '2026-11-01', '2026-11-30')).toEqual(['2026-11-03', '2026-11-20']);
+  expect(await entryDates(db)).toEqual(['2026-11-03', '2026-11-20', '2026-12-01']);
 });
 
 test('hidden item still shows on its entries', async () => {

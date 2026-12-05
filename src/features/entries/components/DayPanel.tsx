@@ -43,7 +43,7 @@ export default function DayPanel({ date, entries, picker }: { date: string; entr
   };
 
   return (
-    <Paper variant="outlined" sx={{ p: 2, mt: 1 }}>
+    <Paper id="day" variant="outlined" sx={{ p: 2, mt: 1, scrollMarginTop: 16 }}>
       <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>
         {dayHeading(date)}
       </Typography>

@@ -128,12 +128,9 @@ export async function listEntriesOn(db: Db, date: string): Promise<Entry[]> {
   return loadEntries(db, `select ${ENTRY_COLUMNS} from entries where on_date = $1 order by created_at`, [date]);
 }
 
-export async function entryDatesInMonth(db: Db, first: string, last: string): Promise<string[]> {
-  if (!isValidIsoDate(first) || !isValidIsoDate(last)) return [];
-  const rows = await db.query<{ d: string }>(
-    'select distinct on_date::text as d from entries where on_date between $1 and $2 order by 1',
-    [first, last],
-  );
+/** Every distinct date that has an entry, for the calendar dots. Small at personal scale. */
+export async function entryDates(db: Db): Promise<string[]> {
+  const rows = await db.query<{ d: string }>('select distinct on_date::text as d from entries order by 1');
   return rows.map((r) => r.d);
 }
 

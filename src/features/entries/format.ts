@@ -22,8 +22,8 @@ export function dueLine(entry: Pick<Entry, 'onDate' | 'remindCount'>, today: str
   return `${shortDate(entry.onDate, today)} · ${ago}${reminded}`;
 }
 
-/** Home URL with a selected day and the visible month (defaults to the day's month). */
-export const homeHref = (date: string, month: string = date.slice(0, 7)) => `/?d=${date}&m=${month}`;
+/** Home URL with a selected day. */
+export const homeHref = (date: string) => `/?d=${date}`;
 
 /** 'Saturday, Dec 5' */
 export const dayHeading = (isoDate: string) =>

@@ -58,7 +58,7 @@ export default function DueList({ due, today, hasLists }: { due: Entry[]; today:
           {error}
         </Alert>
       )}
-      {!hasLists ? (
+      {due.length === 0 && !hasLists ? (
         <Typography color="text.secondary">
           Start by creating a list on the <Link href="/lists">Lists page</Link>.
         </Typography>
@@ -68,7 +68,8 @@ export default function DueList({ due, today, hasLists }: { due: Entry[]; today:
         <Stack spacing={1}>
           {due.map((e) => (
             <Card key={e.id} variant="outlined">
-              <CardActionArea onClick={() => router.push(homeHref(e.onDate))}>
+              {/* '#day' scrolls the day panel into view, which matters on a phone where it sits below the list. */}
+              <CardActionArea onClick={() => router.push(`${homeHref(e.onDate)}#day`)}>
                 <CardContent sx={{ pb: 1 }}>
                   <Typography sx={{ fontWeight: 600 }}>{titleLine(e)}</Typography>
                   <Typography variant="body2" color="text.secondary">

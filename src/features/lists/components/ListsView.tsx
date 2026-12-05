@@ -16,7 +16,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   createListAction,
   deleteColumnAction,
@@ -62,6 +62,7 @@ export default function ListsView({ lists, list, items, total, page, q }: Props)
   const [open, setOpen] = useState<Open>(null);
   const [search, setSearch] = useState(q);
   const [listMenu, setListMenu] = useState<HTMLElement | null>(null);
+  const listMenuButton = useRef<HTMLButtonElement>(null);
   const [columnMenu, setColumnMenu] = useState<{ anchor: HTMLElement; column: ColumnDef | null } | null>(null);
   const close = () => setOpen(null);
   const summary = lists.find((l) => l.id === list?.id);
@@ -136,7 +137,7 @@ export default function ListsView({ lists, list, items, total, page, q }: Props)
                   Upload CSV
                 </Button>
               </Box>
-              <IconButton aria-label="List options" onClick={(e) => setListMenu(e.currentTarget)}>
+              <IconButton ref={listMenuButton} aria-label="List options" onClick={(e) => setListMenu(e.currentTarget)}>
                 <MoreVertIcon />
               </IconButton>
             </Box>
@@ -188,9 +189,16 @@ export default function ListsView({ lists, list, items, total, page, q }: Props)
               <MenuItem sx={{ display: { md: 'none' } }} onClick={() => setOpen({ kind: 'upload' })}>
                 Upload CSV
               </MenuItem>
-              <MenuItem sx={{ display: { md: 'none' } }} onClick={() => setOpen({ kind: 'renameColumn', column: null })}>
-                Rename {list.titleLabel} column
-              </MenuItem>
+              {/* Phones show cards, not column headers, so each column's menu is reachable from here. */}
+              {[null, ...list.columns].map((c) => (
+                <MenuItem
+                  key={c?.id ?? 'title'}
+                  sx={{ display: { md: 'none' } }}
+                  onClick={() => listMenuButton.current && setColumnMenu({ anchor: listMenuButton.current, column: c })}
+                >
+                  {c?.name ?? list.titleLabel} column…
+                </MenuItem>
+              ))}
               <MenuItem onClick={() => setOpen({ kind: 'renameList' })}>Rename list</MenuItem>
               <MenuItem onClick={() => setOpen({ kind: 'hideList' })}>Hide list</MenuItem>
             </Menu>

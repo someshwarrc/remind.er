@@ -19,6 +19,14 @@ export function cleanText(raw: string): string {
   return raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
 }
 
+/**
+ * Titles are what tell items apart in dropdowns, so look-alikes collapse: one Unicode form, and any run of
+ * spaces (including non-breaking ones) becomes a single space.
+ */
+export function normalizeTitle(raw: string): string {
+  return cleanText(raw).normalize('NFC').replace(/\s+/g, ' ');
+}
+
 /** Blocks spreadsheet formula injection while letting phone numbers and negative numbers through. */
 export function formulaProblem(value: string): string | null {
   if (/^[=@]/.test(value) || (/^[+-]/.test(value) && !/^[+-][\d\s().-]*$/.test(value))) {
@@ -67,7 +75,7 @@ export function parseCell(col: ColumnDef, raw: string): Check<CellValue | undefi
 
 export function validateItem(list: ListDef, input: ItemInput): Result<{ title: string; values: ItemValues }> {
   const errors: FieldError[] = [];
-  const title = checkText(input.title, LIMITS.title, true);
+  const title = checkText(normalizeTitle(input.title), LIMITS.title, true);
   if (!title.ok) errors.push({ column: list.titleLabel, message: title.message });
 
   const values: ItemValues = {};

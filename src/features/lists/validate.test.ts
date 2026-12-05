@@ -133,3 +133,10 @@ test('validateListName', () => {
   expect(validateListName('x'.repeat(101)).ok).toBe(false);
   expect(validateListName('  Contacts ')).toEqual({ ok: true, value: 'Contacts' });
 });
+
+test('validateItem normalizes title spacing and Unicode form', () => {
+  const r = validateItem(listWithVip, { title: ' Alex\u00A0  Chen ', raw: {} });
+  expect(r.ok && r.value.title).toBe('Alex Chen');
+  const cafe = validateItem(listWithVip, { title: 'Cafe\u0301', raw: {} });
+  expect(cafe.ok && cafe.value.title).toBe('Caf\u00E9');
+});

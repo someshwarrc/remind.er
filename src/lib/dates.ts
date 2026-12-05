@@ -32,6 +32,3 @@ export function isValidIsoDate(s: string): boolean {
   return ISO_DATE.test(s) && fromUtcMs(toUtcMs(s)) === s;
 }
 
-export function monthRange(year: number, month: number): { first: string; last: string } {
-  return { first: fromUtcMs(Date.UTC(year, month - 1, 1)), last: fromUtcMs(Date.UTC(year, month, 0)) };
-}

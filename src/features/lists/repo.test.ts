@@ -61,6 +61,11 @@ test('rejects duplicate title ignoring case and spaces', async () => {
   expect(r).toEqual({ ok: false, errors: [{ column: 'Name', message: 'already exists in this list' }] });
 });
 
+test('rejects a title that differs only by inner spaces', async () => {
+  const r = await addItem(db, s.contacts.id, { title: 'Alex  Chen', raw: {} });
+  expect(r).toEqual({ ok: false, errors: [{ column: 'Name', message: 'already exists in this list' }] });
+});
+
 test('updateItem may keep its own title', async () => {
   const r = await updateItem(db, s.alexId, { title: 'ALEX CHEN', raw: { [s.phoneId]: '+1 555 0100' } });
   expect(r.ok).toBe(true);

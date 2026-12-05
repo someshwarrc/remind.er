@@ -1,6 +1,6 @@
 import Papa from 'papaparse';
 import type { ItemValues, ListDef } from '@/features/lists/types';
-import { validateItem } from '@/features/lists/validate';
+import { normalizeTitle, validateItem } from '@/features/lists/validate';
 
 export const UPLOAD_LIMITS = { maxBytes: 1_048_576, maxRows: 5000, maxErrorsShown: 50 } as const;
 
@@ -11,6 +11,7 @@ export type UploadOutcome =
 
 const TITLE = Symbol('title');
 const norm = (s: string) => s.trim().toLowerCase();
+const isBlank = (cells: string[]) => cells.every((c) => c.trim() === '');
 
 /** Header row only, with a BOM so Excel reads non-English characters correctly. */
 export function templateCsv(list: ListDef): string {
@@ -33,58 +34,72 @@ export function checkUpload(bytes: Uint8Array, list: ListDef, existingTitlesLowe
     return { ok: false, fatal: 'File must be UTF-8 encoded' };
   }
 
-  const [header, ...rows] = Papa.parse<string[]>(text, { skipEmptyLines: 'greedy' }).data;
-  if (!header) return { ok: false, fatal: 'File is empty' };
+  // Blank lines are kept while parsing so a record's index is the row number Excel shows (index + 1).
+  const parsed = Papa.parse<string[]>(text, { skipEmptyLines: false });
+  const quote = parsed.errors.find((e) => e.type === 'Quotes');
+  if (quote) return { ok: false, fatal: `Row ${(quote.row ?? 0) + 1}: a quoted value is not closed` };
+
+  const records = parsed.data.map((cells, i) => ({ cells, row: i + 1 })).filter((r) => !isBlank(r.cells));
+  const [headerRecord, ...rows] = records;
+  if (!headerRecord) return { ok: false, fatal: 'File is empty' };
   if (rows.length > UPLOAD_LIMITS.maxRows) return { ok: false, fatal: 'File has more than 5,000 rows' };
+  const header = headerRecord.cells;
 
   // Map each header position to the Title or a column id: names match ignoring case and spaces, any order.
+  // A nameless position is Excel's empty trailing column: ignored while its cells are empty too.
   const expected = new Map<string, string | typeof TITLE>([
     [norm(list.titleLabel), TITLE],
     ...list.columns.map((c) => [norm(c.name), c.id] as [string, string]),
   ]);
+  const targets: (string | typeof TITLE | null)[] = [];
   const seenHeaders = new Set<string>();
   const unknown: string[] = [];
-  for (const cell of header) {
+  for (const [i, cell] of header.entries()) {
     const key = norm(cell);
+    if (!key) {
+      if (rows.some((r) => (r.cells[i] ?? '').trim())) return { ok: false, fatal: `Column ${i + 1} has no name` };
+      targets.push(null);
+      continue;
+    }
     if (seenHeaders.has(key)) return { ok: false, fatal: `Duplicate column: ${cell.trim()}` };
     seenHeaders.add(key);
     if (!expected.has(key)) unknown.push(cell.trim());
+    targets.push(expected.get(key) ?? null);
   }
   if (unknown.length) return { ok: false, fatal: `Unknown column: ${unknown.join(', ')}` };
   const missing = [list.titleLabel, ...list.columns.map((c) => c.name)].filter((n) => !seenHeaders.has(norm(n)));
   if (missing.length) return { ok: false, fatal: `Missing column: ${missing.join(', ')}` };
-  const targets = header.map((cell) => expected.get(norm(cell))!);
 
   const errors: string[] = [];
   const out: { title: string; values: ItemValues }[] = [];
   const seenTitles = new Set(existingTitlesLower);
   let skipped = 0;
 
-  rows.forEach((cells, index) => {
-    const rowNumber = index + 2; // as Excel shows it: the header is row 1
-    if (cells.length > header.length) {
-      errors.push(`Row ${rowNumber}: has ${cells.length} values, expected ${header.length}`);
-      return;
+  for (const { cells, row } of rows) {
+    if (cells.slice(header.length).some((c) => c.trim())) {
+      errors.push(`Row ${row}: has ${cells.length} values, expected ${header.length}`);
+      continue;
     }
     const input = { title: '', raw: {} as Record<string, string> };
     targets.forEach((target, i) => {
       const value = cells[i] ?? '';
       if (target === TITLE) input.title = value;
-      else input.raw[target] = value;
+      else if (target !== null) input.raw[target] = value;
     });
-    const checked = validateItem(list, input);
-    if (!checked.ok) {
-      for (const e of checked.errors) errors.push(`Row ${rowNumber} · ${e.column}: ${e.message}`);
-      return;
-    }
-    const key = checked.value.title.toLowerCase();
-    if (seenTitles.has(key)) {
+    // Duplicates are skipped before validation: re-uploading a master sheet must not trip over rows already saved.
+    const key = normalizeTitle(input.title).toLowerCase();
+    if (key && seenTitles.has(key)) {
       skipped++;
-      return;
+      continue;
     }
     seenTitles.add(key);
+    const checked = validateItem(list, input);
+    if (!checked.ok) {
+      for (const e of checked.errors) errors.push(`Row ${row} · ${e.column}: ${e.message}`);
+      continue;
+    }
     out.push(checked.value);
-  });
+  }
 
   if (errors.length) {
     return {
