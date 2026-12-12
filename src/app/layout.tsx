@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { AppRouterCacheProvider } from '@mui/material-nextjs/v16-appRouter';
 import { Suspense } from 'react';
+import { Analytics } from '@vercel/analytics/next';
 import Providers from './Providers';
 
 export const metadata: Metadata = {
@@ -20,6 +21,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
             <Suspense>{children}</Suspense>
           </Providers>
         </AppRouterCacheProvider>
+        <Analytics />
       </body>
     </html>
   );
